@@ -72,6 +72,8 @@ private memos. Treat it like a password.
 |---|---|---|---|
 | `instance` | yes¹ | `MEMOS_INSTANCE` | Base URL of the Memos instance, e.g. `https://memos.example.com` |
 | `token` | yes¹ | `MEMOS_TOKEN` | Memos access token (or send `Authorization: Bearer …` / `X-Memos-Token`) |
+| `creator` | no | — | Only memos written by this account (`username`/user uid, or `users/<uid>`) |
+| `uid` | no | — | A single memo (`memos/<uid>` or bare `<uid>`) |
 | `tag` | no | — | Only memos carrying this tag (`work`, or `#work`) |
 | `space` | no | — | Only memos in this space (`spaces/<uid>` or just `<uid>`) |
 | `visibility` | no | all | `PRIVATE`, `PROTECTED`, `PUBLIC` or `SPACE` |
@@ -94,6 +96,12 @@ curl 'https://feed.example.com/feed.xml?instance=https://memos.example.com&token
 
 # only #life, newest 20, Atom
 curl 'https://feed.example.com/atom.xml?instance=https://memos.example.com&token=YOUR_TOKEN'
+
+# everything one account wrote
+curl 'https://feed.example.com/feed.xml?instance=https://memos.example.com&token=YOUR_TOKEN&creator=alice'
+
+# a single memo
+curl 'https://feed.example.com/feed.xml?instance=https://memos.example.com&token=YOUR_TOKEN'
 
 # token via header instead of the URL
 curl -H 'Authorization: Bearer YOUR_TOKEN' \

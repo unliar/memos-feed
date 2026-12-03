@@ -172,6 +172,20 @@ def parse_params() -> dict[str, Any]:
     space = (args.get("space") or "").strip()
     visibility = (args.get("visibility") or "").strip().upper()
 
+    # Single memo by uid ("memos/abc123" or just "abc123").
+    uid = (args.get("uid") or args.get("memo") or "").strip()
+    if uid.startswith("memos/"):
+        uid = uid[6:]
+    if uid and not re.fullmatch(r"[A-Za-z0-9_\-]{1,64}", uid):
+        raise FeedError("'uid' contains unsupported characters")
+
+    # Everything written by one account: "users/abc" or just "abc".
+    creator = (args.get("creator") or args.get("user") or "").strip()
+    if creator.startswith("users/"):
+        creator = creator[6:]
+    if creator and not re.fullmatch(r"[A-Za-z0-9_.\-]{1,64}", creator):
+        raise FeedError("'creator' contains unsupported characters")
+
     if tag and not re.fullmatch(r"[\w\-./\u4e00-\u9fff]{1,64}", tag):
         raise FeedError("'tag' contains unsupported characters")
     if space and not re.fullmatch(r"[\w\-./]{1,128}", space):
@@ -187,13 +201,19 @@ def parse_params() -> dict[str, Any]:
         "tag": tag,
         "space": space,
         "visibility": visibility,
+        "uid": uid,
+        "creator": creator,
         "title": (args.get("title") or DEFAULT_TITLE).strip(),
     }
 
 
-def build_filter(tag: str, space: str, visibility: str) -> str:
+def build_filter(uid: str, creator: str, tag: str, space: str, visibility: str) -> str:
     """Build the CEL filter understood by ListMemos (v0.31+ / 26.x)."""
     parts = ["parent == null"]
+    if uid:
+        parts.append(f'name == "memos/{uid}"')
+    if creator:
+        parts.append(f'creator == "users/{creator}"')
     if tag:
         escaped = tag.replace("\\", "\\\\").replace('"', '\\"')
         parts.append(f'"{escaped}" in tags')
@@ -431,7 +451,9 @@ def build_feed() -> Response:
         raise FeedError("too many requests, slow down", 429)
 
     params = parse_params()
-    filter_expr = build_filter(params["tag"], params["space"], params["visibility"])
+    filter_expr = build_filter(
+        params["uid"], params["creator"], params["tag"], params["space"], params["visibility"]
+    )
     cache_key = hashlib.sha256(
         "\x00".join(
             [
@@ -530,6 +552,10 @@ LANDING_HTML = """<!doctype html>
   <input id="instance" placeholder="https://memos.example.com" autocomplete="url">
   <label for="token">Access token</label>
   <input id="token" placeholder="Memos → Settings → Access tokens" autocomplete="off">
+  <label for="creator">Only this user (optional)</label>
+  <input id="creator" placeholder="username or user uid">
+  <label for="uid">Single memo uid (optional)</label>
+  <input id="uid" placeholder="memos/abc123 or abc123">
   <label for="tag">Only this tag (optional)</label>
   <input id="tag" placeholder="life">
   <label for="limit">Max items (optional)</label>
@@ -544,10 +570,14 @@ function build() {
   var p = new URLSearchParams();
   var i = document.getElementById('instance').value.trim();
   var t = document.getElementById('token').value.trim();
+  var c = document.getElementById('creator').value.trim();
+  var u = document.getElementById('uid').value.trim();
   var g = document.getElementById('tag').value.trim();
   var l = document.getElementById('limit').value.trim();
   if (i) p.set('instance', i);
   if (t) p.set('token', t);
+  if (c) p.set('creator', c);
+  if (u) p.set('uid', u);
   if (g) p.set('tag', g);
   if (l) p.set('limit', l);
   document.getElementById('out').textContent = location.origin + '/feed.xml?' + p.toString();
