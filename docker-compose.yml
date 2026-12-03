@@ -1,0 +1,18 @@
+services:
+  memos-feed:
+    image: ghcr.io/unliar/memos-feed:latest
+    container_name: memos-feed
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Optional defaults. Without them, every feed URL must carry ?instance= and ?token=.
+      MEMOS_INSTANCE: ${MEMOS_INSTANCE:-}
+      MEMOS_TOKEN: ${MEMOS_TOKEN:-}
+      # Self-hosted Memos on the LAN or plain http needs this:
+      ALLOW_PRIVATE_INSTANCES: ${ALLOW_PRIVATE_INSTANCES:-0}
+      # Lock a public deployment down:
+      # ALLOWED_INSTANCES: https://memos.example.com
+      # ACCESS_KEY: change-me
+      CACHE_TTL_SECONDS: "60"
+      RATE_LIMIT_PER_MINUTE: "60"

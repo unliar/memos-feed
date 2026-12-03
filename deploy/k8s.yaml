@@ -1,0 +1,101 @@
+# memos-feed — RSS/Atom gateway for Memos v0.31+
+#
+# kubectl apply -f deploy/k8s.yaml
+#
+# The service is stateless, so scale/replicas are free. NodePort 30202 is meant to
+# sit behind an ingress or an edge reverse proxy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: memos-feed
+  labels:
+    app.kubernetes.io/name: memos-feed
+spec:
+  replicas: 2
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: memos-feed
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: memos-feed
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: memos-feed
+      containers:
+        - name: memos-feed
+          image: ghcr.io/unliar/memos-feed:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: CACHE_TTL_SECONDS
+              value: "60"
+            - name: RATE_LIMIT_PER_MINUTE
+              value: "60"
+            # Uncomment to default a single instance (self-hosted style):
+            # - name: MEMOS_INSTANCE
+            #   value: https://memos.example.com
+            # - name: MEMOS_TOKEN
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: memos-feed
+            #       key: token
+            # - name: ALLOW_PRIVATE_INSTANCES
+            #   value: "1"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 10m
+              memory: 48Mi
+            limits:
+              memory: 192Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: memos-feed
+  labels:
+    app.kubernetes.io/name: memos-feed
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: memos-feed
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      nodePort: 30202
