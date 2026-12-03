@@ -16,6 +16,7 @@ MEMOS = [
         "createTime": "2026-12-01T08:30:00.123456789Z",
         "updateTime": "2026-12-01T09:00:00Z",
         "visibility": "PRIVATE",
+        "creator": "users/alice",
         "tags": ["life"],
         "snippet": "Hello world Some bold text",
         "property": {"title": "Hello world"},
@@ -26,6 +27,7 @@ MEMOS = [
         "createTime": "2026-11-30T01:02:03Z",
         "updateTime": "2026-11-30T01:02:03Z",
         "visibility": "PRIVATE",
+        "creator": "users/alice",
         "tags": [],
         "snippet": "no heading here",
         "property": {},
@@ -40,6 +42,8 @@ def client(monkeypatch):
     monkeypatch.setattr(feed, "RATE_LIMIT", 0)
     monkeypatch.setattr(feed, "ACCESS_KEY", "")
     monkeypatch.setattr(feed, "ALLOWED_INSTANCES", set())
+    monkeypatch.setattr(feed, "resolve_author", lambda *a, **k: {"name": "Alice"})
+    feed._author_cache.clear()
     feed._cache.clear()
     feed.app.config.update(TESTING=True)
     return feed.app.test_client()
@@ -183,6 +187,15 @@ def test_creator_filter(client, upstream):
     client.get("/feed.xml?instance=https://m.example.com&token=t&creator=users/alice")
     assert 'creator == "users/alice"' in upstream["filter"]
 
+
+
+def test_author_is_rendered(client, upstream):
+    rss = client.get("/feed.xml?instance=https://m.example.com&token=t").get_data(as_text=True)
+    assert "<dc:creator>Alice</dc:creator>" in rss
+    assert "<atom:author><atom:name>Alice</atom:name></atom:author>" in rss
+
+    atom = client.get("/atom.xml?instance=https://m.example.com&token=t").get_data(as_text=True)
+    assert "<author><name>Alice</name></author>" in atom
 
 
 def test_invalid_creator(client, upstream):

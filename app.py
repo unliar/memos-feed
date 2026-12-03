@@ -294,6 +294,51 @@ def item_title(memo: dict) -> str:
     return title
 
 
+_author_cache: dict[str, tuple[dict, float]] = {}
+
+
+def memo_author_uid(memo: dict) -> str:
+    creator = memo.get("creator") or ""
+    return creator.split("/", 1)[1] if "/" in creator else creator
+
+
+def resolve_author(instance: str, token: str, uid: str) -> dict:
+    """Resolve a creator's display name (cached); fall back to the uid."""
+    if not uid:
+        return {}
+    key = f"{instance}\x00{uid}"
+    hit = _author_cache.get(key)
+    if hit and hit[1] > time.time():
+        return hit[0]
+
+    author = {"name": uid}
+    ttl = 300
+    try:
+        resp = requests.get(
+            f"{instance}/api/users/{uid}",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+                "User-Agent": USER_AGENT,
+            },
+            timeout=REQUEST_TIMEOUT,
+            allow_redirects=False,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            author["name"] = data.get("displayName") or data.get("username") or uid
+            if data.get("avatarUrl"):
+                author["avatar"] = data["avatarUrl"]
+            ttl = 3600
+    except Exception:  # never fail a feed because the profile lookup failed
+        pass
+
+    if len(_author_cache) > 256:
+        _author_cache.clear()
+    _author_cache[key] = (author, time.time() + ttl)
+    return author
+
+
 def render_html(content: str) -> str:
     try:
         return MARKDOWN.reset().convert(content or "")
@@ -301,27 +346,46 @@ def render_html(content: str) -> str:
         return f"<pre>{esc(content or '')}</pre>"
 
 
-def render_rss(feed_title: str, instance: str, self_url: str, memos: list[dict]) -> str:
+def render_rss(feed_title: str, instance: str, self_url: str, memos: list[dict],
+               authors: dict[str, dict]) -> str:
     items: list[str] = []
     for memo in memos:
         uid = memo_uid(memo)
         link = f"{instance}/memos/{uid}"
         published = parse_time(memo.get("createTime") or memo.get("updateTime"))
         body = render_html(memo.get("content") or "")
+        author = authors.get(memo_author_uid(memo), {})
+        author_name = author.get("name", "")
+        author_xml = ""
+        if author_name:
+            author_xml = (
+                f"      <dc:creator>{esc(author_name)}</dc:creator>\n"
+                f"      <atom:author><atom:name>{esc(author_name)}</atom:name></atom:author>\n"
+            )
         items.append(
             "    <item>\n"
             f"      <title>{esc(item_title(memo))}</title>\n"
             f"      <link>{esc(link)}</link>\n"
             f'      <guid isPermaLink="false">{esc(link)}</guid>\n'
             f"      <pubDate>{published.strftime('%a, %d %b %Y %H:%M:%S %z')}</pubDate>\n"
-            f"      <description>{cdata(body)}</description>\n"
+            + author_xml
+            + f"      <description>{cdata(body)}</description>\n"
             f"      <content:encoded>{cdata(body)}</content:encoded>\n"
             "    </item>"
         )
     last_build = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S %z")
+    channel_author = ""
+    names = sorted({a.get("name") for a in authors.values() if a.get("name")})
+    if len(names) == 1:
+        name = esc(names[0])
+        channel_author = (
+            f"    <dc:creator>{name}</dc:creator>\n"
+            f"    <atom:author><atom:name>{name}</atom:name></atom:author>\n"
+        )
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/" '
         'xmlns:atom="http://www.w3.org/2005/Atom">\n'
         "  <channel>\n"
         f"    <title>{esc(feed_title)}</title>\n"
@@ -330,13 +394,15 @@ def render_rss(feed_title: str, instance: str, self_url: str, memos: list[dict])
         f"    <generator>memos-feed {VERSION}</generator>\n"
         f"    <lastBuildDate>{last_build}</lastBuildDate>\n"
         f'    <atom:link href="{esc(self_url)}" rel="self" type="application/rss+xml"/>\n'
+        + channel_author
         + ("\n".join(items) + "\n" if items else "")
         + "  </channel>\n"
         "</rss>\n"
     )
 
 
-def render_atom(feed_title: str, instance: str, self_url: str, memos: list[dict]) -> str:
+def render_atom(feed_title: str, instance: str, self_url: str, memos: list[dict],
+                authors: dict[str, dict]) -> str:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     entries: list[str] = []
     for memo in memos:
@@ -344,15 +410,24 @@ def render_atom(feed_title: str, instance: str, self_url: str, memos: list[dict]
         link = f"{instance}/memos/{uid}"
         updated = parse_time(memo.get("updateTime") or memo.get("createTime"))
         body = render_html(memo.get("content") or "")
+        author = authors.get(memo_author_uid(memo), {})
+        author_xml = ""
+        if author.get("name"):
+            author_xml = f"    <author><name>{esc(author['name'])}</name></author>\n"
         entries.append(
             "  <entry>\n"
             f"    <title>{esc(item_title(memo))}</title>\n"
             f'    <link href="{esc(link)}"/>\n'
             f"    <id>{esc(link)}</id>\n"
             f"    <updated>{updated.strftime('%Y-%m-%dT%H:%M:%SZ')}</updated>\n"
-            f'    <content type="html">{esc(body)}</content>\n'
+            + author_xml
+            + f'    <content type="html">{esc(body)}</content>\n'
             "  </entry>"
         )
+    feed_author = ""
+    names = sorted({a.get("name") for a in authors.values() if a.get("name")})
+    if len(names) == 1:
+        feed_author = f"  <author><name>{esc(names[0])}</name></author>\n"
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<feed xmlns="http://www.w3.org/2005/Atom">\n'
@@ -361,7 +436,8 @@ def render_atom(feed_title: str, instance: str, self_url: str, memos: list[dict]
         f'  <link href="{esc(instance)}"/>\n'
         f'  <link href="{esc(self_url)}" rel="self" type="application/atom+xml"/>\n'
         f"  <updated>{now}</updated>\n"
-        f"  <generator uri=\"https://github.com/unliar/memos-feed\">memos-feed {VERSION}</generator>\n"
+        + feed_author
+        + f"  <generator uri=\"https://github.com/unliar/memos-feed\">memos-feed {VERSION}</generator>\n"
         + ("\n".join(entries) + "\n" if entries else "")
         + "</feed>\n"
     )
@@ -460,10 +536,14 @@ def build_feed() -> Response:
     body = cache_get(cache_key)
     if body is None:
         memos = fetch_memos(params["instance"], params["token"], filter_expr, params["limit"])
+        authors = {
+            uid: resolve_author(params["instance"], params["token"], uid)
+            for uid in {memo_author_uid(m) for m in memos if memo_author_uid(m)}
+        }
         host = urlparse(params["instance"]).hostname or "memos"
         feed_title = params["title"] or f"Memos · {host}"
         render = render_atom if params["format"] == "atom" else render_rss
-        body = render(feed_title, params["instance"], self_url(), memos)
+        body = render(feed_title, params["instance"], self_url(), memos, authors)
         cache_put(cache_key, body)
 
     etag = '"' + hashlib.sha256(body.encode()).hexdigest()[:32] + '"'

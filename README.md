@@ -18,6 +18,8 @@ https://your-host/feed.xml?instance=https://memos.example.com&token=YOUR_TOKEN
 - **Stateless** — nothing is written to disk. The token lives in memory for one request plus a 60 s cache entry.
 - **Per-request instance** — one deployment can serve any number of Memos instances (`?instance=…`).
 - **Filters** — by tag, space, visibility; RSS or Atom; item limit.
+- **Author fields** — every item carries `<dc:creator>` / `<atom:author>` with the member's display name
+  (looked up once per hour via `/api/users/<uid>`, falls back to the uid).
 - **Polite to upstream** — in-process cache + `ETag` / `304 Not Modified`, so an aggressive reader doesn't hammer Memos.
 - **One Python file**, no database.
 
