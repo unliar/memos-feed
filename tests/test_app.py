@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 
@@ -196,3 +197,11 @@ def test_landing_page(client):
     resp = client.get("/")
     assert resp.status_code == 200
     assert "memos-feed" in resp.get_data(as_text=True)
+
+
+def test_log_filter_redacts_token():
+    record = logging.LogRecord("werkzeug", logging.INFO, __file__, 1, "%s - - [%s]", ("GET /feed.xml?instance=x&token=secret", "2026-12-03"), None)
+    assert feed._RedactQuery().filter(record) is True
+    rendered = record.getMessage()
+    assert "secret" not in rendered
+    assert "<redacted>" in rendered

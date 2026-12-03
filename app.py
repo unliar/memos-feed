@@ -593,14 +593,27 @@ function build() {
 # --------------------------------------------------------------------------- #
 
 class _RedactQuery(logging.Filter):
+    """Strip query strings from log records (Werkzeug logs the full request line)."""
+
+    @staticmethod
+    def _scrub(value: str) -> str:
+        if "?" not in value:
+            return value
+        if not re.search(r"(?:token|access_token|key|api_key)=", value):
+            return value
+        return value.split("?", 1)[0] + "?<redacted>"
+
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.args, tuple) and len(record.args) >= 3:
-            args = list(record.args)
-            if isinstance(args[2], str) and "?" in args[2]:
-                args[2] = args[2].split("?", 1)[0] + "?<redacted>"
-            record.args = tuple(args)
-        if isinstance(record.msg, str) and "token=" in record.msg:
-            record.msg = re.sub(r"token=[^&\s\"']+", "token=<redacted>", record.msg)
+        if isinstance(record.msg, str):
+            record.msg = self._scrub(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                self._scrub(a) if isinstance(a, str) else a for a in record.args
+            )
+        elif isinstance(record.args, dict):
+            record.args = {
+                k: (self._scrub(v) if isinstance(v, str) else v) for k, v in record.args.items()
+            }
         return True
 
 
