@@ -47,6 +47,7 @@ def _env_int(name: str, default: int) -> int:
 DEFAULT_INSTANCE = os.environ.get("MEMOS_INSTANCE", "").strip()
 DEFAULT_TOKEN = os.environ.get("MEMOS_TOKEN", "").strip()
 DEFAULT_TITLE = os.environ.get("FEED_TITLE", "").strip()
+DEFAULT_LANGUAGE = os.environ.get("FEED_LANGUAGE", "").strip()
 CACHE_TTL = max(0, _env_int("CACHE_TTL_SECONDS", 60))
 REQUEST_TIMEOUT = max(1, _env_int("REQUEST_TIMEOUT_SECONDS", 15))
 MAX_LIMIT = max(1, _env_int("MAX_LIMIT", 200))
@@ -186,6 +187,10 @@ def parse_params() -> dict[str, Any]:
     if visibility and visibility not in ("PRIVATE", "PROTECTED", "PUBLIC", "SPACE"):
         raise FeedError("'visibility' must be PRIVATE, PROTECTED, PUBLIC or SPACE")
 
+    lang = (args.get("lang") or DEFAULT_LANGUAGE).strip()
+    if lang and not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", lang):
+        raise FeedError("'lang' must be a language tag such as zh-CN or en")
+
     return {
         "instance": normalize_instance(instance),
         "token": token,
@@ -196,6 +201,7 @@ def parse_params() -> dict[str, Any]:
         "visibility": visibility,
         "creator": creator,
         "title": (args.get("title") or DEFAULT_TITLE).strip(),
+        "lang": lang,
     }
 
 
@@ -294,6 +300,12 @@ def item_title(memo: dict) -> str:
     return title
 
 
+def item_summary(memo: dict) -> str:
+    """Plain-text teaser for <description>; the full HTML goes in content:encoded."""
+    text = strip_markdown(memo.get("snippet") or memo.get("content") or "")
+    return text[:280]
+
+
 _author_cache: dict[str, tuple[dict, float]] = {}
 
 
@@ -347,12 +359,13 @@ def render_html(content: str) -> str:
 
 
 def render_rss(feed_title: str, instance: str, self_url: str, memos: list[dict],
-               authors: dict[str, dict]) -> str:
+               authors: dict[str, dict], lang: str = "") -> str:
     items: list[str] = []
     for memo in memos:
         uid = memo_uid(memo)
         link = f"{instance}/memos/{uid}"
         published = parse_time(memo.get("createTime") or memo.get("updateTime"))
+        updated = parse_time(memo.get("updateTime") or memo.get("createTime"))
         body = render_html(memo.get("content") or "")
         author = authors.get(memo_author_uid(memo), {})
         author_name = author.get("name", "")
@@ -362,14 +375,19 @@ def render_rss(feed_title: str, instance: str, self_url: str, memos: list[dict],
                 f"      <dc:creator>{esc(author_name)}</dc:creator>\n"
                 f"      <atom:author><atom:name>{esc(author_name)}</atom:name></atom:author>\n"
             )
+        categories = "".join(
+            f"      <category>{esc(tag)}</category>\n" for tag in (memo.get("tags") or [])
+        )
         items.append(
             "    <item>\n"
             f"      <title>{esc(item_title(memo))}</title>\n"
             f"      <link>{esc(link)}</link>\n"
             f'      <guid isPermaLink="false">{esc(link)}</guid>\n'
             f"      <pubDate>{published.strftime('%a, %d %b %Y %H:%M:%S %z')}</pubDate>\n"
+            f"      <dc:date>{updated.strftime('%Y-%m-%dT%H:%M:%SZ')}</dc:date>\n"
             + author_xml
-            + f"      <description>{cdata(body)}</description>\n"
+            + categories
+            + f"      <description>{esc(item_summary(memo))}</description>\n"
             f"      <content:encoded>{cdata(body)}</content:encoded>\n"
             "    </item>"
         )
@@ -382,6 +400,8 @@ def render_rss(feed_title: str, instance: str, self_url: str, memos: list[dict],
             f"    <dc:creator>{name}</dc:creator>\n"
             f"    <atom:author><atom:name>{name}</atom:name></atom:author>\n"
         )
+    language = f"    <language>{esc(lang)}</language>\n" if lang else ""
+    ttl = f"    <ttl>{max(1, CACHE_TTL // 60)}</ttl>\n"
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" '
@@ -393,7 +413,11 @@ def render_rss(feed_title: str, instance: str, self_url: str, memos: list[dict],
         f"    <description>{esc(feed_title)} — powered by memos-feed</description>\n"
         f"    <generator>memos-feed {VERSION}</generator>\n"
         f"    <lastBuildDate>{last_build}</lastBuildDate>\n"
-        f'    <atom:link href="{esc(self_url)}" rel="self" type="application/rss+xml"/>\n'
+        + language
+        + "    <docs>https://www.rssboard.org/rss-specification</docs>\n"
+        + ttl
+        + f'    <atom:link href="{esc(self_url)}" rel="self" type="application/rss+xml"/>\n'
+        f'    <atom:link href="{esc(instance)}" rel="alternate" type="text/html"/>\n'
         + channel_author
         + ("\n".join(items) + "\n" if items else "")
         + "  </channel>\n"
@@ -402,25 +426,32 @@ def render_rss(feed_title: str, instance: str, self_url: str, memos: list[dict],
 
 
 def render_atom(feed_title: str, instance: str, self_url: str, memos: list[dict],
-                authors: dict[str, dict]) -> str:
+                authors: dict[str, dict], lang: str = "") -> str:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     entries: list[str] = []
     for memo in memos:
         uid = memo_uid(memo)
         link = f"{instance}/memos/{uid}"
+        published = parse_time(memo.get("createTime") or memo.get("updateTime"))
         updated = parse_time(memo.get("updateTime") or memo.get("createTime"))
         body = render_html(memo.get("content") or "")
         author = authors.get(memo_author_uid(memo), {})
         author_xml = ""
         if author.get("name"):
             author_xml = f"    <author><name>{esc(author['name'])}</name></author>\n"
+        categories = "".join(
+            f'    <category term="{esc(tag)}"/>\n' for tag in (memo.get("tags") or [])
+        )
         entries.append(
             "  <entry>\n"
             f"    <title>{esc(item_title(memo))}</title>\n"
-            f'    <link href="{esc(link)}"/>\n'
+            f'    <link href="{esc(link)}" rel="alternate" type="text/html"/>\n'
             f"    <id>{esc(link)}</id>\n"
+            f"    <published>{published.strftime('%Y-%m-%dT%H:%M:%SZ')}</published>\n"
             f"    <updated>{updated.strftime('%Y-%m-%dT%H:%M:%SZ')}</updated>\n"
             + author_xml
+            + categories
+            + f'    <summary type="text">{esc(item_summary(memo))}</summary>\n'
             + f'    <content type="html">{esc(body)}</content>\n'
             "  </entry>"
         )
@@ -428,12 +459,13 @@ def render_atom(feed_title: str, instance: str, self_url: str, memos: list[dict]
     names = sorted({a.get("name") for a in authors.values() if a.get("name")})
     if len(names) == 1:
         feed_author = f"  <author><name>{esc(names[0])}</name></author>\n"
+    lang_attr = f' xml:lang="{esc(lang)}"' if lang else ""
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
-        '<feed xmlns="http://www.w3.org/2005/Atom">\n'
+        f'<feed xmlns="http://www.w3.org/2005/Atom"{lang_attr}>\n'
         f"  <title>{esc(feed_title)}</title>\n"
         f"  <id>{esc(instance)}</id>\n"
-        f'  <link href="{esc(instance)}"/>\n'
+        f'  <link href="{esc(instance)}" rel="alternate" type="text/html"/>\n'
         f'  <link href="{esc(self_url)}" rel="self" type="application/atom+xml"/>\n'
         f"  <updated>{now}</updated>\n"
         + feed_author
@@ -529,6 +561,7 @@ def build_feed() -> Response:
                 str(params["limit"]),
                 params["format"],
                 params["title"],
+                params["lang"],
             ]
         ).encode()
     ).hexdigest()
@@ -543,7 +576,9 @@ def build_feed() -> Response:
         host = urlparse(params["instance"]).hostname or "memos"
         feed_title = params["title"] or f"Memos · {host}"
         render = render_atom if params["format"] == "atom" else render_rss
-        body = render(feed_title, params["instance"], self_url(), memos, authors)
+        body = render(
+            feed_title, params["instance"], self_url(), memos, authors, params["lang"]
+        )
         cache_put(cache_key, body)
 
     etag = '"' + hashlib.sha256(body.encode()).hexdigest()[:32] + '"'

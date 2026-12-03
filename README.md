@@ -81,6 +81,7 @@ private memos. Treat it like a password.
 | `limit` | no | `50` (max `200`) | Number of items |
 | `format` | no | `rss` | `rss` or `atom` |
 | `title` | no | `Memos · <host>` | Feed title shown by the reader |
+| `lang` | no | `FEED_LANGUAGE` | Language tag (`zh-CN`, `en`) → RSS `<language>` / Atom `xml:lang` |
 | `key` | no | — | Only when the server sets `ACCESS_KEY` (public deployments) |
 
 ¹ can be supplied by the environment instead, so a self-hosted deployment can use a bare
@@ -88,6 +89,18 @@ private memos. Treat it like a password.
 
 Paths `/feed.xml`, `/rss.xml`, `/rss`, `/feed` and `/atom.xml` all work. `GET /healthz` returns
 `{"ok": true, "version": "…"}`.
+
+### What's in the feed
+
+Each item carries a stable `<guid isPermaLink="false">` (the memo permalink — memo uids never
+change, so editing a memo updates the existing entry instead of duplicating it), `<pubDate>`,
+`<dc:date>` (last update), `<dc:creator>` + `<atom:author>` with the member's display name, and
+one `<category>` per tag. `<description>` is a plain-text teaser; the rendered Markdown lives in
+`<content:encoded>`.
+
+The channel adds `<language>`, `<docs>`, `<ttl>` (derived from the cache TTL), `<lastBuildDate>`
+and `atom:link rel="self"` / `rel="alternate"`. Atom output mirrors this with `<published>`,
+`<updated>`, `<summary>`, `<category term>` and `rel="alternate"` links.
 
 ### Examples
 
@@ -113,6 +126,7 @@ curl -H 'Authorization: Bearer YOUR_TOKEN' \
 | `MEMOS_INSTANCE` | — | Default instance URL |
 | `MEMOS_TOKEN` | — | Default token |
 | `FEED_TITLE` | — | Default feed title |
+| `FEED_LANGUAGE` | — | Default language tag for `<language>` / `xml:lang` |
 | `CACHE_TTL_SECONDS` | `60` | In-process cache TTL; `0` disables |
 | `DEFAULT_LIMIT` | `50` | Default item count |
 | `MAX_LIMIT` | `200` | Upper bound for `?limit=` |

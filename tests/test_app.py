@@ -189,6 +189,27 @@ def test_creator_filter(client, upstream):
 
 
 
+def test_spec_fields(client, upstream):
+    rss = client.get("/feed.xml?instance=https://m.example.com&token=t&lang=zh-CN").get_data(as_text=True)
+    assert "<language>zh-CN</language>" in rss
+    assert "<ttl>" in rss
+    assert "<docs>https://www.rssboard.org/rss-specification</docs>" in rss
+    assert '<atom:link href="https://m.example.com" rel="alternate" type="text/html"/>' in rss
+    assert "<category>life</category>" in rss
+    assert "<dc:date>" in rss
+    # description is a plain-text teaser, the HTML lives in content:encoded
+    assert "<![CDATA[<h1>" in rss
+
+
+def test_atom_spec_fields(client, upstream):
+    atom = client.get("/atom.xml?instance=https://m.example.com&token=t&lang=zh-CN").get_data(as_text=True)
+    assert 'xml:lang="zh-CN"' in atom
+    assert '<category term="life"/>' in atom
+    assert "<published>" in atom
+    assert '<summary type="text">' in atom
+    assert 'rel="alternate"' in atom
+
+
 def test_author_is_rendered(client, upstream):
     rss = client.get("/feed.xml?instance=https://m.example.com&token=t").get_data(as_text=True)
     assert "<dc:creator>Alice</dc:creator>" in rss
