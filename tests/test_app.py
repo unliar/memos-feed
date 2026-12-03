@@ -178,19 +178,22 @@ def test_token_never_leaks_into_response(client, upstream):
     assert "supersecret" not in resp.headers["ETag"]
 
 
-def test_uid_filter(client, upstream):
-    client.get("/feed.xml?instance=https://m.example.com&token=t&uid=memos/abc123")
-    assert 'name == "memos/abc123"' in upstream["filter"]
-
 
 def test_creator_filter(client, upstream):
     client.get("/feed.xml?instance=https://m.example.com&token=t&creator=users/alice")
     assert 'creator == "users/alice"' in upstream["filter"]
 
 
-def test_invalid_uid(client, upstream):
-    resp = client.get("/feed.xml?instance=https://m.example.com&token=t&uid=bad!uid")
+
+def test_invalid_creator(client, upstream):
+    resp = client.get("/feed.xml?instance=https://m.example.com&token=t&creator=bad/name")
     assert resp.status_code == 400
+
+
+def test_unknown_params_are_ignored(client, upstream):
+    resp = client.get("/feed.xml?instance=https://m.example.com&token=t&uid=memos/abc123")
+    assert resp.status_code == 200
+    assert "memos/" not in upstream["filter"]
 
 
 def test_landing_page(client):
