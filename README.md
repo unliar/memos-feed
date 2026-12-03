@@ -1,5 +1,9 @@
 # memos-feed
 
+[![ci](https://github.com/unliar/memos-feed/actions/workflows/ci.yml/badge.svg)](https://github.com/unliar/memos-feed/actions/workflows/ci.yml)
+[![docker](https://github.com/unliar/memos-feed/actions/workflows/docker.yml/badge.svg)](https://github.com/unliar/memos-feed/actions/workflows/docker.yml)
+[![ghcr](https://img.shields.io/badge/ghcr.io-unliar%2Fmemos--feed-blue)](https://github.com/unliar/memos-feed/pkgs/container/memos-feed)
+
 A tiny, stateless **RSS 2.0 / Atom gateway for [Memos](https://github.com/usememos/memos)**.
 
 Memos **removed its built-in RSS support** in `v0.31.0` (commit
